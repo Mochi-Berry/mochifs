@@ -234,14 +234,13 @@ static MBJSValue fs_stat(MBJSContext *ctx, MBJSValueConst this_val,
 static MBJSValue fs_readdir(MBJSContext *ctx, MBJSValueConst this_val,
                             int argc, MBJSValueConst *argv)
 {
-    char *path;
-    DIR *d;
-    struct dirent *de;
-    size_t n;
+    char *path, *pat;
+    size_t n, len = 0, cap = 0;
     char *buf = NULL;
-    size_t cap = 0;
-    size_t len = 0;
+    WIN32_FIND_DATAA fd;
+    HANDLE h;
     MBJSValue out;
+
     (void)this_val;
     if (argc < 1)
         return js_str(ctx, "[]", 2);
@@ -251,21 +250,32 @@ static MBJSValue fs_readdir(MBJSContext *ctx, MBJSValueConst this_val,
     n = strlen(path);
     while (n > 0 && (path[n - 1] == '/' || path[n - 1] == '\\'))
         path[--n] = 0;
-    d = opendir(path);
+    pat = (char *)malloc(n + 3);
+    if (!pat) {
+        free(path);
+        return js_str(ctx, "[]", 2);
+    }
+    memcpy(pat, path, n);
+    pat[n] = '\\';
+    pat[n + 1] = '*';
+    pat[n + 2] = 0;
     free(path);
-    if (!d)
+    h = FindFirstFileA(pat, &fd);
+    free(pat);
+    if (h == INVALID_HANDLE_VALUE)
         return js_str(ctx, "[]", 2);
     append(&buf, &cap, &len, "[", 1);
-    while ((de = readdir(d)) != NULL) {
-        if (!strcmp(de->d_name, ".") || !strcmp(de->d_name, ".."))
-            continue;
-        if (len > 1)
-            append(&buf, &cap, &len, ",", 1);
-        append_json_string(&buf, &cap, &len, de->d_name);
-    }
+    do {
+        if (strcmp(fd.cFileName, ".") && strcmp(fd.cFileName, "..")) {
+            append(&buf, &cap, &len, len == 1 ? "" : ",", len == 1 ? 0 : 1);
+            append_json_string(&buf, &cap, &len, fd.cFileName);
+        }
+    } while (FindNextFileA(h, &fd));
+    FindClose(h);
     append(&buf, &cap, &len, "]", 1);
-    closedir(d);
-    out = js_str(ctx, buf ? buf : "[]", len);
+    if (!buf)
+        return js_str(ctx, "[]", 2);
+    out = js_str(ctx, buf, len);
     free(buf);
     return out;
 }
@@ -286,7 +296,11 @@ static MBJSValue fs_mkdir(MBJSContext *ctx, MBJSValueConst this_val,
         free(path);
         return (st.st_mode & S_IFDIR) ? MBJS_NewInt32(ctx, 0) : MBJS_NewInt32(ctx, -1);
     }
+#ifdef _WIN32
+    rc = _mkdir(path);
+#else
     rc = mkdir(path, 0777);
+#endif
     free(path);
     return MBJS_NewInt32(ctx, rc);
 }
