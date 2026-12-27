@@ -237,8 +237,10 @@ static MBJSValue fs_readdir(MBJSContext *ctx, MBJSValueConst this_val,
     char *path, *pat;
     size_t n, len = 0, cap = 0;
     char *buf = NULL;
+#ifdef _WIN32
     WIN32_FIND_DATAA fd;
     HANDLE h;
+#endif
     MBJSValue out;
 
     (void)this_val;
@@ -250,6 +252,21 @@ static MBJSValue fs_readdir(MBJSContext *ctx, MBJSValueConst this_val,
     n = strlen(path);
     while (n > 0 && (path[n - 1] == '/' || path[n - 1] == '\\'))
         path[--n] = 0;
+#ifndef _WIN32
+    {
+        DIR *d = opendir(path);
+        struct dirent *de;
+        free(path);
+        if (!d) return js_str(ctx, "[]", 2);
+        append(&buf, &cap, &len, "[", 1);
+        while ((de = readdir(d)) != NULL) {
+            if (!strcmp(de->d_name, ".") || !strcmp(de->d_name, "..")) continue;
+            append(&buf, &cap, &len, len == 1 ? "" : ",", len == 1 ? 0 : 1);
+            append_json_string(&buf, &cap, &len, de->d_name);
+        }
+        closedir(d);
+    }
+#else
     pat = (char *)malloc(n + 3);
     if (!pat) {
         free(path);
@@ -272,6 +289,7 @@ static MBJSValue fs_readdir(MBJSContext *ctx, MBJSValueConst this_val,
         }
     } while (FindNextFileA(h, &fd));
     FindClose(h);
+#endif
     append(&buf, &cap, &len, "]", 1);
     if (!buf)
         return js_str(ctx, "[]", 2);
